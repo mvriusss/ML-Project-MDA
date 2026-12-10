@@ -1,87 +1,167 @@
-from collections import defaultdict
-
+import numpy as np
 from scipy.sparse import csr_matrix
-from sklearn import config_context
 from sklearn.neighbors import NearestNeighbors
+from sklearn.preprocessing import normalize
+
+from factori import PRAG_RATING, ModelFactori
 
 
-PRAG_RATING = 4.0
+ALPHA_IMPLICIT = 0.8
+METODE = ("popularitate", "knn", "genuri", "hibrid", "factori")
+
+
+def _la_unu(scoruri):
+    maxim = scoruri.max()
+    return scoruri / maxim if maxim > 0 else scoruri
 
 
 class RecomandariFilme:
-    def __init__(self, ratings, numar_vecini=15):
+    def __init__(self, ratings, filme, numar_vecini=15, alpha=ALPHA_IMPLICIT):
+        self.alpha = alpha
         self.istoric = ratings.groupby("userId")["movieId"].agg(set).to_dict()
+
         aprecieri = ratings.loc[
             ratings["rating"] >= PRAG_RATING, ["userId", "movieId"]
         ].drop_duplicates()
-        self.preferate = (
-            aprecieri.groupby("userId")["movieId"].agg(list).to_dict()
+        self.preferate = aprecieri.groupby("userId")["movieId"].agg(list).to_dict()
+
+        voturi = aprecieri.groupby("movieId").size()
+        self.filme = voturi.index.to_numpy()
+        self.voturi = voturi.to_numpy()
+        self.catalog = set(self.filme.tolist())
+        self.index_film = {film: i for i, film in enumerate(self.filme)}
+        self.populare = self.filme[np.lexsort((self.filme, -self.voturi))].tolist()
+
+        utilizatori = np.sort(aprecieri["userId"].unique())
+        self.index_user = {user: i for i, user in enumerate(utilizatori)}
+        self.matrice = csr_matrix(
+            (
+                np.ones(len(aprecieri)),
+                (
+                    aprecieri["userId"].map(self.index_user).to_numpy(),
+                    aprecieri["movieId"].map(self.index_film).to_numpy(),
+                ),
+            ),
+            shape=(len(utilizatori), len(self.filme)),
         )
 
-        popularitate = (
-            aprecieri.groupby("movieId")
-            .size()
-            .rename("voturi")
-            .reset_index()
-            .sort_values(["voturi", "movieId"], ascending=[False, True])
+        notate = ratings[
+            ratings["userId"].isin(self.index_user) & ratings["movieId"].isin(self.index_film)
+        ]
+        self.ratinguri = csr_matrix(
+            (
+                notate["rating"].to_numpy(dtype=float),
+                (
+                    notate["userId"].map(self.index_user).to_numpy(),
+                    notate["movieId"].map(self.index_film).to_numpy(),
+                ),
+            ),
+            shape=self.matrice.shape,
         )
-        self.populare = popularitate["movieId"].tolist()
-        self.catalog = set(self.populare)
-        self.vecini = self._construieste_vecini(aprecieri, numar_vecini)
 
-    def _construieste_vecini(self, aprecieri, numar_vecini):
-        filme = sorted(self.catalog)
-        if len(filme) < 2:
-            return {}
+        self.similaritati = self._similaritati_knn(numar_vecini)
+        self.genuri = self._matrice_genuri(filme)
+        self.factori = None
 
-        index_film = {film: index for index, film in enumerate(filme)}
-        utilizatori = sorted(self.istoric)
-        index_user = {user: index for index, user in enumerate(utilizatori)}
-        randuri = aprecieri["movieId"].map(index_film).to_numpy()
-        coloane = aprecieri["userId"].map(index_user).to_numpy()
+    def _similaritati_knn(self, numar_vecini):
+        n = len(self.filme)
+        if n < 2:
+            return csr_matrix((n, n))
+
+        k = min(numar_vecini, n - 1)
+        model = NearestNeighbors(n_neighbors=k, metric="cosine", algorithm="brute")
+        model.fit(self.matrice.T.tocsr())
+        distante, vecini = model.kneighbors()
+
+        similaritati = np.clip(1 - distante, 0, None)
+        randuri = np.repeat(np.arange(n), k)
         matrice = csr_matrix(
-            ([1.0] * len(randuri), (randuri, coloane)),
-            shape=(len(filme), len(utilizatori)),
+            (similaritati.ravel(), (randuri, vecini.ravel())), shape=(n, n)
         )
+        matrice.eliminate_zeros()
+        return matrice
 
-        model = NearestNeighbors(
-            n_neighbors=min(numar_vecini, len(filme) - 1),
-            metric="cosine",
-            algorithm="brute",
+    def _matrice_genuri(self, filme):
+        genuri = (
+            filme["genres"].reindex(self.filme).fillna("").str.get_dummies(sep="|")
         )
-        model.fit(matrice)
-        # Interogarea fără X exclude chiar filmul pentru care se caută vecini.
-        with config_context(working_memory=32):
-            distante, pozitii = model.kneighbors()
+        genuri = genuri.drop(columns=["(no genres listed)", ""], errors="ignore")
+        self.nume_genuri = genuri.columns.to_numpy()
+        return normalize(csr_matrix(genuri.to_numpy(dtype=float)))
 
-        return {
-            film: [
-                (filme[pozitie], 1 - distanta)
-                for pozitie, distanta in zip(pozitii[index], distante[index])
-                if distanta < 1
-            ]
-            for index, film in enumerate(filme)
-        }
+    def antreneaza_factori(self, la_fiecare_iteratie=None, **hiperparametri):
+        """Antrenează modelul de factori latenți pe ratingurile din catalog."""
+        self.factori = ModelFactori(**hiperparametri)
+        self.factori.antreneaza(
+            self.ratinguri.toarray(), self.genuri.toarray() > 0, la_fiecare_iteratie)
+        return self.factori
 
-    def recomanda_populare(self, user_id, top):
+    def salveaza_factori(self, cale):
+        utilizatori = sorted(self.index_user, key=self.index_user.get)
+        self.factori.salveaza(cale, utilizatori, self.filme, self.nume_genuri)
+
+    def incarca_factori(self, cale):
+        """Încarcă parametrii învățați. Refuză un model antrenat pe alte date."""
+        model, (utilizatori, filme, genuri) = ModelFactori.incarca(cale)
+        asteptat = sorted(self.index_user, key=self.index_user.get)
+        if (not np.array_equal(utilizatori, asteptat) or not np.array_equal(filme, self.filme)
+                or not np.array_equal(genuri, self.nume_genuri)):
+            raise ValueError("Modelul salvat a fost antrenat pe alte date.")
+        self.factori = model
+        return model
+
+    def componente(self, user_id):
+        n = len(self.filme)
+        index = self.index_user.get(user_id)
+        if index is None:
+            return np.zeros(n), np.zeros(n)
+
+        aprecieri = self.matrice[index]
+        knn = (aprecieri @ self.similaritati).toarray().ravel()
+        profil = normalize(aprecieri @ self.genuri)
+        genuri = (self.genuri @ profil.T).toarray().ravel()
+        return _la_unu(knn), _la_unu(genuri)
+
+    def genuri_preferate(self, user_id, numar=3):
+        index = self.index_user.get(user_id)
+        if index is None:
+            return []
+        frecvente = (self.matrice[index] @ self.genuri).toarray().ravel()
+        ordine = np.argsort(-frecvente)[:numar]
+        return [self.nume_genuri[i] for i in ordine if frecvente[i] > 0]
+
+    def scoruri(self, user_id, metoda, alpha=None):
+        if metoda not in METODE:
+            raise ValueError(f"Metodă necunoscută: {metoda}")
+        if metoda == "popularitate":
+            return np.zeros(len(self.filme))
+        if metoda == "factori":
+            if self.factori is None:
+                raise RuntimeError("Modelul de factori nu este antrenat (antreneaza_factori).")
+            index = self.index_user.get(user_id)
+            if index is None:
+                return np.zeros(len(self.filme))
+            return self.factori.prezice(index)
+
+        knn, genuri = self.componente(user_id)
+        if metoda == "knn":
+            return knn
+        if metoda == "genuri":
+            return genuri
+        alpha = self.alpha if alpha is None else alpha
+        return alpha * knn + (1 - alpha) * genuri
+
+    def recomanda(self, user_id, top, metoda="hibrid", alpha=None):
+        scor = self.scoruri(user_id, metoda, alpha)
+        ordine = np.lexsort((self.filme, -self.voturi, -scor))
         evaluate = self.istoric.get(user_id, set())
-        return [film for film in self.populare if film not in evaluate][:top]
 
-    def recomanda_knn(self, user_id, top):
-        evaluate = self.istoric.get(user_id, set())
-        scoruri = defaultdict(float)
-        for preferat in self.preferate.get(user_id, []):
-            for film, similaritate in self.vecini.get(preferat, []):
-                if film not in evaluate:
-                    scoruri[film] += similaritate
-
-        ordonate = sorted(scoruri, key=lambda film: (-scoruri[film], film))
-        recomandari = [(film, scoruri[film]) for film in ordonate[:top]]
-        if len(recomandari) < top:
-            completare = [
-                (film, None)
-                for film in self.recomanda_populare(user_id, top)
-                if film not in scoruri
-            ]
-            recomandari.extend(completare[: top - len(recomandari)])
+        recomandari = []
+        for index in ordine:
+            film = int(self.filme[index])
+            if film in evaluate:
+                continue
+            recomandari.append((film, float(scor[index])))
+            if len(recomandari) == top:
+                break
         return recomandari

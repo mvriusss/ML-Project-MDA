@@ -1,212 +1,142 @@
-# Sistem de recomandare de filme
+# ML-Project-MDA: sistem de recomandare de filme care învață gusturile utilizatorilor
 
-**Proiect Machine Learning · MovieLens · Filtrare colaborativă · KNN**
+Proiect pentru cursul de Machine Learning (tema 4: recomandări de filme).
+Pentru un utilizator, sistemul recomandă 10 filme pe care nu le-a văzut. Proiectul compară cinci metode, de la o referință simplă la un model care **învață** din date:
 
-Un sistem care recomandă filme pornind de la evaluările utilizatorilor și compară două abordări: un clasament bazat pe **popularitate** și recomandări personalizate prin **KNN între filme**.
+| | Metodă | Ce folosește | Învață parametri? |
+|---|---|---|---|
+| 1 | Popularitate | numărul de aprecieri al fiecărui film | nu (referință) |
+| 2 | Genuri (content-based) | genurile filmelor apreciate | nu |
+| 3 | KNN item-based (collaborative filtering) | „cine a apreciat X a apreciat și Y” | nu, memorează vecinii |
+| 4 | Hibrid KNN + genuri | combinația celor două, cu ponderea α | doar α |
+| 5 | **Factori latenți (ALS)** | aprecieri + intensitatea ratingului + genuri | **da, ~890.000 de parametri** |
 
-> **Întrebarea proiectului:** poate o metodă bazată pe asemănarea dintre preferințele utilizatorilor să recomande mai bine decât un clasament de filme populare?
+Datele provin din [MovieLens Latest Small](https://grouplens.org/datasets/movielens/): 100.836 de ratinguri, 610 utilizatori și 9.742 de filme.
 
-## Rezultatul experimentului
+**Prezentarea** (fără cod, cu grafice și exemple): [`prezentare.html`](prezentare.html), generată din [`prezentare.ipynb`](prezentare.ipynb).
 
-![Comparație între popularitate și KNN: Recall@10 mediu pe MovieLens](rezultate/comparatie_recall.png)
+**Dashboard live:** https://ml-project-mda-dashboard.vercel.app (vezi secțiunea [Dashboard](#dashboard)).
 
-| Metodă | Recall@10 mediu |
-|---|---:|
-| Popularitate | **4,72%** |
-| KNN cu completare după popularitate | **4,43%** |
+## Structura
 
-În această împărțire cronologică, popularitatea obține un rezultat mai bun cu aproximativ **0,29 puncte procentuale**. KNN personalizează recomandările, dar personalizarea nu garantează un recall mai mare. Rezultatul se referă la cei **27 de utilizatori eligibili** și la filmele din catalogul de antrenare.
+```
+ML-Project-MDA/
+├── data/
+│   ├── movies.csv              # movieId, title, genres
+│   └── ratings.csv             # userId, movieId, rating, timestamp
+├── factori.py                  # modelul care învață (factorizare de matrice, ALS)
+├── recomandari.py              # clasa RecomandariFilme: cele 5 metode + ranking
+├── main.py                     # demo, antrenare, evaluare
+├── model/model_factori.npz     # parametrii învățați (generat de `python main.py antrenare`)
+├── rezultate/                  # tabele, grafice și hiperparametri (generate de `python main.py evaluare`)
+├── export_dashboard.py         # exportă datele pentru dashboard în dashboard/public/data/
+├── dashboard/                  # dashboard web (Vite + React + TypeScript + Recharts)
+├── prezentare.ipynb            # notebook-ul de prezentare
+├── prezentare.html             # aceeași prezentare, fără cod
+├── requirements.txt
+└── README.md
+```
 
-## Obiectiv și funcționalități
+## Instalare și rulare
 
-Proiectul urmărește recomandarea unor filme încă neevaluate de un utilizator, folosind istoricul său și tiparele de apreciere din comunitate.
+```bash
+pip install -r requirements.txt
 
-- Construiește un clasament de popularitate ca metodă de referință (*baseline*).
-- Identifică filme similare prin aprecierile utilizatorilor.
-- Generează liste personalizate și exclude filmele deja evaluate.
-- Compară metodele pe evaluări ulterioare, folosind Recall@10.
-- Exportă rezultatele individuale în CSV și comparația mediilor într-un grafic.
+python main.py evaluare                 # alege hiperparametrii pe validare, evaluează pe test, salvează rezultate/
+python main.py antrenare                # antrenează modelul final pe toate datele și îl salvează în model/
+python main.py --user 1                 # recomandări pentru utilizatorul 1 (modelul care învață)
+python main.py --user 1 --metoda knn    # metode: popularitate, knn, genuri, hibrid, factori
+```
 
-Sistemul produce un **clasament de recomandări**, nu o predicție a notei pe care utilizatorul o va acorda.
+Alte opțiuni: `--top` (câte filme, implicit 10), `--vecini` (k pentru KNN, implicit 15) și `--alpha` (ponderea KNN în hibrid, implicit 0.8).
 
-## Setul de date
+Prezentarea se regenerează cu:
 
-Este folosit **MovieLens Latest Small**, în versiunea inclusă în proiect.
+```bash
+jupyter nbconvert --to notebook --execute --inplace prezentare.ipynb
+jupyter nbconvert --to html --no-input prezentare.ipynb
+```
 
-| Caracteristică | Valoare |
-|---|---:|
-| Filme în `movies.csv` | 9.742 |
-| Utilizatori | 610 |
-| Evaluări | 100.836 |
-| Scala notelor | 0,5–5 stele |
-| Prag pentru o apreciere pozitivă | Minimum 4 stele |
+## Cum funcționează
 
-| Fișier | Coloane | Utilizare |
-|---|---|---|
-| `movies.csv` | `movieId`, `title`, `genres` | Identificarea și afișarea filmelor |
-| `ratings.csv` | `userId`, `movieId`, `rating`, `timestamp` | Construirea modelului și evaluarea cronologică |
+**Aprecieri.** Un rating de cel puțin 4 stele este considerat „apreciere”.
 
-Cele două tabele sunt legate prin `movieId`. Titlurile și genurile sunt folosite la afișare; **similaritatea se calculează din aprecieri, nu din genurile filmelor**.
+**1. Popularitate (baseline).** Recomandă filmele cu cele mai multe aprecieri, pe care utilizatorul nu le-a văzut.
 
-## Metode de recomandare
+**2. Genuri (content-based).** Fiecare film este un vector one-hot de genuri. Profilul utilizatorului este suma vectorilor filmelor apreciate. Scorul unui film este similaritatea cosinus dintre film și profil.
 
-### 1. Popularitate
+**3. KNN item-based.** Fiecare film este reprezentat prin vectorul utilizatorilor care l-au apreciat. Pentru fiecare film se rețin cei mai apropiați 15 vecini (similaritate cosinus). Scorul unui candidat este suma similarităților lui cu filmele apreciate de utilizator.
 
-Pentru fiecare film se numără evaluările de minimum 4 stele. Filmele sunt ordonate descrescător după acest număr, apoi sunt eliminate cele deja evaluate de utilizator. Se returnează primele 10 filme rămase, în configurația implicită.
+**4. Hibrid.** `scor = α · scor_KNN + (1 − α) · scor_genuri`, cu ambele scoruri aduse pe [0, 1].
 
-Metoda folosește un clasament comun tuturor utilizatorilor. Listele pot diferi prin eliminarea filmelor din istoricul fiecăruia. Popularitatea este măsurată prin **numărul aprecierilor pozitive**, nu prin media notelor.
+**5. Factori latenți: modelul care învață** ([`factori.py`](factori.py)). Fiecare utilizator *u* și fiecare film *f* primesc câte un vector de *k* numere: „stilurile” descoperite automat din date. Preferința prezisă este produsul lor scalar, `p̂(u, f) = x_u · y_f`. Vectorii se învață minimizând eroarea ponderată pe **toată** matricea utilizator × film:
 
-### 2. KNN între filme
+```
+Σ c(u,f) · (p(u,f) − x_u · y_f)²  +  λ · (Σ|x_u|² + Σ|y_f|²)
+```
 
-Este o metodă de **filtrare colaborativă de tip item-based**: două filme sunt considerate apropiate dacă au fost apreciate de utilizatori comuni.
+- `p(u,f) = 1` dacă utilizatorul a apreciat filmul, altfel 0;
+- `c(u,f)` este încrederea: 1 pentru filmele nenotate și `1 + 10 · (rating − 3)` pentru aprecieri, deci un 5★ cântărește dublu față de un 4★;
+- **genurile** intră ca „pseudo-utilizatori” care apreciază toate filmele genului; astfel modelul învață și un vector pentru fiecare gen, din care se explică ce stiluri îi plac fiecărui om;
+- optimizarea este **ALS** (Alternating Least Squares): cu filmele fixate, vectorul fiecărui utilizator are soluție exactă (regresie ridge); apoi invers. Costul scade la fiecare iterație (Hu, Koren și Volinsky, 2008);
+- parametrii învățați se salvează în `model/model_factori.npz` (3.2 MB). Demo-ul îl încarcă și nu reantrenează nimic;
+- un **utilizator nou** primește vectorul lui dintr-un singur pas ALS, pe baza celor câteva ratinguri date, în câteva milisecunde (vezi secțiunea 9 din prezentare).
 
-**Reprezentarea datelor.** Fiecare film devine un vector binar, cu o poziție pentru fiecare utilizator:
-
-- `1`: utilizatorul a acordat filmului minimum 4 stele;
-- `0`: nu există o apreciere pozitivă în datele folosite.
-
-Exemplu ilustrativ:
-
-| Film / Utilizator | U1 | U2 | U3 |
-|---|---:|---:|---:|
-| A | 1 | 1 | 0 |
-| B | 1 | 0 | 0 |
-| C | 0 | 0 | 1 |
-
-A și B au o apreciere comună, din partea lui U1. C nu are utilizatori care să-l fi apreciat împreună cu A sau B în acest exemplu. Matricea film–utilizator este stocată în format rar **CSR**, potrivit pentru date cu multe valori zero.
-
-**Similaritatea cosinus.** Apropierea dintre două filme se calculează astfel:
-
-$$
-\operatorname{sim}(A,B)=\frac{A\cdot B}{\|A\|\,\|B\|}
-$$
-
-Pentru vectorii din exemplu, similaritatea dintre A și B este:
-
-$$
-\operatorname{sim}(A,B)=\frac{1}{\sqrt{2}\cdot 1}\approx 0{,}707
-$$
-
-`NearestNeighbors` identifică până la **15 vecini pentru fiecare film**, folosind distanța cosinus. Filmul însuși este exclus, iar vecinii cu similaritate zero sunt eliminați.
-
-**Construirea listei personalizate:**
-
-1. Se identifică filmele apreciate de utilizator.
-2. Se colectează vecinii acestor filme.
-3. Pentru fiecare candidat se adună similaritățile din listele de vecini în care apare.
-4. Se elimină filmele deja evaluate și se ordonează candidații după scor.
-5. Se păstrează primele 10 rezultate; dacă sunt insuficiente, lista se completează după popularitate.
-
-De exemplu, un candidat cu similarități de `0,8` și `0,6` față de două filme apreciate primește scorul `1,4`. **Scorul este o sumă de similarități, nu o probabilitate sau o notă.**
+La toate metodele, filmele deja notate se exclud. La egalitate de scor (inclusiv pentru utilizatorii fără aprecieri) decide popularitatea.
 
 ## Evaluare
 
-### Separarea antrenare–test
+- **Împărțire per utilizator, cronologic:** pentru fiecare utilizator, primele 80% din ratinguri intră în antrenare și ultimele 20% în test. Modelul trebuie să prezică ce va aprecia utilizatorul în viitor.
+- **Hiperparametrii se aleg pe validare:** antrenarea se împarte din nou 80/20. Pe validare se aleg α pentru hibrid (0.0–1.0) și, pentru factori, numărul de stiluri *k* ∈ {32, 64, 128}, regularizarea λ ∈ {25, 50, 100} și numărul de iterații (1–12). Setul de test se folosește o singură dată.
+- **Metrici:** Recall@10 (ce proporție din filmele apreciate în test apar în top 10), Precizie@10 (câte din cele 10 recomandări sunt nimerite) și Acoperire (ce proporție din catalog ajunge recomandată cuiva).
 
-Evaluările sunt ordonate după `timestamp`. Aproximativ **80% dintre cele mai vechi evaluări** formează setul de antrenare, iar restul de **20%** formează setul de test. Evaluările cu același timestamp rămân de aceeași parte a pragului.
+### Rezultate (588 de utilizatori evaluați)
 
-Împărțirea este globală, nu separată pentru fiecare utilizator. Modelul și clasamentul de popularitate sunt construite exclusiv din antrenare, pentru a evalua recomandările folosind informații care erau disponibile înaintea perioadei de test.
+| Metoda | Recall@10 | Precizie@10 | Acoperire |
+|---|---|---|---|
+| Popularitate | 5.37% | 6.00% | 1.71% |
+| Genuri | 1.17% | 1.17% | 15.80% |
+| KNN | 7.97% | 7.52% | 14.41% |
+| Hibrid (α = 0.8) | 7.95% | 7.60% | 17.13% |
+| **Factori latenți (k = 128, λ = 50, 6 iterații)** | **10.02%** | **9.30%** | 11.04% |
 
-### Filme relevante și utilizatori eligibili
+![Comparația metodelor](rezultate/comparatie_metode.png)
+![Antrenarea modelului de factori](rezultate/antrenare_factori.png)
+![Alegerea hiperparametrilor](rezultate/alegere_factori.png)
 
-Catalogul comun include filmele cu cel puțin o apreciere pozitivă în antrenare. Pentru un utilizator, un film este relevant dacă:
+**Interpretare**
+- Modelul care învață este cu **26% mai bun decât KNN** și de **1.9 ori mai bun decât popularitatea** la Recall@10.
+- Compromisul: acoperă mai puțin din catalog (11% față de 14% la KNN), pentru că filmele cu foarte puține aprecieri urcă rar în top.
+- Ablație (pe validare, 3 seed-uri): câștigul vine din învățarea factorilor. Varianta fără genuri și cea fără intensitatea ratingului au aceeași acuratețe, în limita zgomotului. Genurile rămân în model pentru explicabilitate: din vectorii de gen se vede ce stiluri îi plac fiecărui utilizator.
+- Genurile singure sunt slabe: un gen ca „Drama” cuprinde mii de filme, deci nu poate deosebi filmele între ele.
+- Exemplu, utilizatorul 1: KNN îi recomandă *Peter Pan*, deși preferă comedie și acțiune. Modelul de factori îi recomandă *Terminator 2*, *Aliens* și *Glory*.
 
-- primește minimum 4 stele în test;
-- nu a fost deja evaluat de acel utilizator în antrenare;
-- face parte din catalogul comun.
+## Dashboard
 
-Sunt evaluați numai utilizatorii prezenți în antrenare care au cel puțin un film relevant. Ambele metode sunt comparate pe aceiași utilizatori.
+Link live: **https://ml-project-mda-dashboard.vercel.app**
 
-### Metrica Recall@10
+Este un site static: Python nu rulează pe server. `export_dashboard.py` rulează modelul local, cu funcțiile din `recomandari.py` și `main.py`, și scrie JSON-uri în `dashboard/public/data/`. Toate cifrele din dashboard vin din acest export.
 
-Recall@10 măsoară proporția filmelor relevante recuperate în primele 10 recomandări:
+- **Utilizator:** alegi un utilizator MovieLens și vezi ce i-a plăcut, stilul învățat de model și top 10 pentru fiecare metodă, cu explicații („Pentru că ți-a plăcut X”). Slider-ul pentru α recalculează hibridul instant. Mai poți compara KNN cu altă metodă și poți crea un **utilizator nou**: alegi 3–10 filme, iar recomandările se calculează în browser, din vecinii KNN și genuri sau printr-un pas ALS cu vectorii învățați de model.
+- **Companie:** KPI-uri, comparația metodelor, curba lui α, antrenarea modelului de factori, diversitatea catalogului și popularity bias, recall pe tipuri de utilizatori, explorarea datelor și metodologia.
 
-$$
-\operatorname{Recall@10}(u)=\frac{|\operatorname{Top10}(u)\cap R_u|}{|R_u|}
-$$
-
-unde $R_u$ este mulțimea filmelor relevante pentru utilizatorul $u$.
-
-**Exemplu:** dacă un utilizator are 5 filme relevante, iar lista recomandată conține 2 dintre ele, Recall@10 este `2 / 5 = 40%`. Numitorul este numărul filmelor relevante, nu lungimea listei recomandate.
-
-Rezultatul final este **media recall-urilor individuale**: fiecare utilizator are aceeași pondere.
-
-### Configurație și rezultate detaliate
-
-| Parametru | Valoare |
-|---|---:|
-| Prag de apreciere pozitivă | 4 stele |
-| Vecini per film | 15 |
-| Recomandări per utilizator | 10 |
-| Evaluări de antrenare | 80.668 |
-| Evaluări de test | 20.168 |
-| Utilizatori eligibili | 27 |
-| Perechi utilizator–film relevante în catalog | 649 |
-| Perechi pozitive din afara catalogului, pentru utilizatorii cunoscuți | 317 |
-
-Cele 317 de perechi din afara catalogului sunt raportate separat și nu intră în numitorul recall-ului. Numărul de perechi utilizator–film nu reprezintă numărul de filme distincte.
-
-Rezultatele individuale sunt disponibile în [recall_utilizatori.csv](rezultate/recall_utilizatori.csv).
-
-## Interpretare și limite
-
-Popularitatea rămâne o referință competitivă în acest experiment. KNN poate valorifica preferințele individuale, dar datele rare și informația limitată pentru unele filme pot afecta calitatea vecinilor. Acestea sunt explicații posibile, nu cauze demonstrate separat de experiment.
-
-- **Eșantion de evaluare restrâns:** condițiile de eligibilitate lasă 27 de utilizatori din cei 610.
-- **Catalog limitat:** filmele fără aprecieri pozitive în antrenare nu pot fi recomandate și sunt excluse din țintele evaluate.
-- **Simplificarea notelor:** 4, 4,5 și 5 devin aceeași valoare; o notă sub 4 și o evaluare absentă sunt reprezentate prin zero în matrice.
-- **O singură configurație:** rezultatele provin dintr-un singur prag cronologic și un singur număr de vecini, fără un test al semnificației statistice a diferenței.
-
-Extensii posibile: compararea mai multor valori pentru numărul de vecini, repetarea evaluării la mai multe praguri temporale și adăugarea metricilor Precision@10 și NDCG@10. Aceste extensii nu fac parte din implementarea curentă.
-
-## Organizarea proiectului
-
-| Fișier | Responsabilitate |
-|---|---|
-| `main.py` | Încărcare date, demonstrație, evaluare și generare grafic |
-| `recomandari.py` | Clasament de popularitate, vecini și recomandări personalizate |
-| `requirements.txt` | Biblioteci și intervale de versiuni |
-| `data/movies.csv` | Identificatori, titluri și genuri |
-| `data/ratings.csv` | Evaluările utilizatorilor |
-| `data/README.txt` | Documentația și licența originală MovieLens |
-| `rezultate/recall_utilizatori.csv` | Recall individual pentru ambele metode |
-| `rezultate/comparatie_recall.png` | Comparația vizuală a mediilor |
-
-**Tehnologii:** Python 3.10+, pandas, SciPy, scikit-learn și Matplotlib.
-
-## Rulare și demonstrație
-
-Din rădăcina repository-ului, într-un mediu Python cu dependențele instalate:
+Regenerare date și rulare locală:
 
 ```bash
-python -m pip install -r requirements.txt
-python main.py demo --user 1
-python main.py demo --user 2
-python main.py evaluare
+python main.py evaluare          # dacă s-au schimbat modelul sau datele
+python main.py antrenare
+python export_dashboard.py       # scrie dashboard/public/data/ (~5 MB, încărcat la cerere)
+
+cd dashboard
+npm install
+npm run dev                      # http://localhost:5173
+npm run build                    # build de producție în dashboard/dist/
+vercel --prod                    # deploy (din folderul dashboard/)
 ```
 
-Pe sistemele unde interpretul este disponibil ca `python3`, se folosește `python3` în loc de `python`.
+## Contribuții
 
-| Opțiune | Rol | Valoare implicită |
-|---|---|---|
-| `demo` | Afișează recomandări | Modul implicit |
-| `evaluare` | Calculează metricile și salvează rezultatele | — |
-| `--user` | Selectează utilizatorul în modul demo | Doi utilizatori dacă opțiunea lipsește |
-| `--top` | Numărul de recomandări | `10` |
-| `--vecini` | Numărul vecinilor per film | `15` |
-| `--date` | Directorul setului de date | `data` |
-| `--rezultate` | Directorul fișierelor generate | `rezultate` |
-
-**Demo** construiește modelul din toate evaluările disponibile pentru a ilustra recomandările. **Evaluare** reconstruiește modelul numai din antrenare și măsoară performanța pe test. Listele din demo nu sunt folosite pentru calcularea rezultatelor din grafic.
-
-## Concluzie
-
-Proiectul implementează un flux complet de recomandare: prelucrarea evaluărilor, construirea unei metode de referință, personalizarea prin KNN și evaluarea cronologică. În configurația testată, popularitatea depășește ușor KNN. Comparația arată de ce utilitatea unei metode mai complexe trebuie verificată experimental.
-
-## Sursa datelor
-
-[MovieLens Latest Small — GroupLens Research](https://grouplens.org/datasets/movielens/latest/).
-
-F. Maxwell Harper și Joseph A. Konstan. 2015. *The MovieLens Datasets: History and Context*. ACM Transactions on Interactive Intelligent Systems, 5(4), 19:1–19:19. [DOI: 10.1145/2827872](https://doi.org/10.1145/2827872).
-
-
+<!-- Completați cine ce a făcut. -->
+- **Marius Gugoasa (mvriusss)**:
+- **Darius Galben (DariusGalben)**:
+- **Alexandru Cujba**:

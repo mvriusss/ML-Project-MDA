@@ -1,0 +1,11 @@
+{
+  "alpha": 0.8,
+  "factori": {
+    "numar_factori": 128,
+    "regularizare": 50.0,
+    "iteratii": 6,
+    "incredere": 10.0,
+    "pondere_genuri": 1.0,
+    "seed": 0
+  }
+}
