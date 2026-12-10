@@ -209,5 +209,4 @@ Proiectul implementează un flux complet de recomandare: prelucrarea evaluărilo
 
 F. Maxwell Harper și Joseph A. Konstan. 2015. *The MovieLens Datasets: History and Context*. ACM Transactions on Interactive Intelligent Systems, 5(4), 19:1–19:19. [DOI: 10.1145/2827872](https://doi.org/10.1145/2827872).
 
-Condițiile originale de utilizare și redistribuire a datelor sunt incluse în [data/README.txt](data/README.txt).
 
