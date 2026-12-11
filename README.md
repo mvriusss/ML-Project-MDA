@@ -133,10 +133,3 @@ npm run dev                      # http://localhost:5173
 npm run build                    # build de producție în dashboard/dist/
 vercel --prod                    # deploy (din folderul dashboard/)
 ```
-
-## Contribuții
-
-<!-- Completați cine ce a făcut. -->
-- **Marius Gugoasa (mvriusss)**:
-- **Darius Galben (DariusGalben)**:
-- **Alexandru Cujba**:
