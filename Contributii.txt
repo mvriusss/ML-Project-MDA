@@ -1,0 +1,20 @@
+REPARTIȚIA ATRIBUȚIILOR – PROIECT MACHINE LEARNING
+Sistem de recomandare de filme
+
+1. ALEX CUJBĂ – Prelucrarea datelor și metode de bază
+- Analizează seturile de date MovieLens (movies.csv și ratings.csv) și se ocupă de verificarea și pregătirea datelor necesare sistemului.
+- Implementează și explică metodele de recomandare bazate pe popularitate și pe genurile filmelor (Content-Based Filtering).
+- Verifică modul în care sunt generate recomandările și contribuie la explicarea rezultatelor obținute.
+
+2. MARIUS GUGOAȘĂ – Recomandări bazate pe colaborare
+- Implementează metoda Collaborative Filtering folosind KNN, prin identificarea filmelor apreciate de utilizatori cu preferințe asemănătoare.
+- Dezvoltă metoda hibridă, care combină rezultatele KNN cu informațiile despre genurile filmelor, și analizează influența parametrului alpha.
+- Se ocupă de integrarea acestor metode în sistemul de recomandare și verifică relevanța listei de filme generate.
+
+3. DARIUS GALBEN – Factori latenți și evaluarea modelelor
+- Implementează modelul bazat pe factori latenți folosind algoritmul ALS, ocupându-se de antrenarea și salvarea parametrilor modelului.
+- Evaluează metodele de recomandare folosind metrici precum Recall@10, Precision@10 și Coverage.
+- Compară performanța celor cinci metode și interpretează rezultatele pentru a identifica avantajele și limitările fiecăreia.
+
+RESPONSABILITĂȚI COMUNE
+Toți membrii participă la testarea finală a aplicației, verificarea funcționării recomandărilor și pregătirea prezentării proiectului. Fiecare membru va explica partea pe care a dezvoltat-o și contribuția acesteia la funcționarea sistemului.
